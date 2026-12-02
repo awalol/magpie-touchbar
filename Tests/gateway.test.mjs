@@ -1,0 +1,114 @@
+import { test, expect } from "bun:test";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const executable = fileURLToPath(
+  new URL("../bin/MagpieTouchBar.app/Contents/MacOS/MagpieTouchBar", import.meta.url),
+);
+
+test("真实 HTTP 客户端合并增量、完成会话、清理淘汰请求并同步重启的网关", async () => {
+  expect(existsSync(executable)).toBe(true);
+  const row = (id, seq, extra = {}) => ({
+    id, seq, time: new Date().toISOString(), agent: "codex",
+    provider: "botcf", model: "botcf/gpt-6.2-sol",
+    session: `session-${id}`, done: false, ...extra,
+  });
+  let state = { seq: 50, pid: 1, routes: [row(1, 50)], ids: [1] };
+  const requests = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch(request) {
+      const url = new URL(request.url);
+      expect(url.pathname).toBe("/v1/magpie/trace");
+      requests.push(url);
+      const after = Number(url.searchParams.get("after") ?? 0);
+      return Response.json({
+        object: "trace", ...state, now: new Date().toISOString(),
+        routes: state.routes.filter((r) => !after || r.seq > after),
+      });
+    },
+  });
+  const process = Bun.spawn([executable, "--watch", "--gateway", `http://127.0.0.1:${server.port}`], {
+    stdout: "pipe", stderr: "pipe",
+  });
+  const reader = process.stdout.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  async function readUntil(predicate) {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const newline = buffer.indexOf("\n");
+      if (newline >= 0) {
+        const line = buffer.slice(0, newline);
+        buffer = buffer.slice(newline + 1);
+        const value = JSON.parse(line);
+        if (predicate(value)) return value;
+        continue;
+      }
+      let timeout;
+      const result = await Promise.race([
+        reader.read(),
+        new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(new Error("status output timed out")), 5000);
+        }),
+      ]).finally(() => clearTimeout(timeout));
+      if (result.done) throw new Error("status process exited");
+      buffer += decoder.decode(result.value, { stream: true });
+    }
+    throw new Error("expected state not received");
+  }
+  try {
+    const initial = await readUntil((x) => x.connected && x.seq === 50);
+    expect(initial.active).toBe(1);
+    state = {
+      seq: 51, pid: 1,
+      routes: [row(1, 51, {
+        bytes: 373453, estTok: 2700, contentAt: Date.now() - 1000,
+      }), row(2, 51)],
+      ids: [1, 2],
+    };
+    const answering = await readUntil((x) => x.connected && x.seq === 51);
+    expect(answering.active).toBe(2);
+    expect(answering.sessions.find((r) => r.id === 1).status)
+      .toContain("回答中… · 364.7 KiB · ≈ 2.7k token");
+    state = { seq: 52, pid: 1, routes: [row(1, 52, { done: true, status: 200, out: 2800 })], ids: [1] };
+    const completed = await readUntil((x) => x.connected && x.seq === 52);
+    expect(completed.active).toBe(0);
+    expect(completed.sessions).toHaveLength(1);
+    expect(completed.sessions[0].status).toBe("已完成 · 2.8k token");
+    // New owner: one of its retained rows predates our old cursor.
+    state = { seq: 100, pid: 2, routes: [row(40, 1), row(50, 100)], ids: [40, 50] };
+    const restarted = await readUntil((x) => x.connected && x.pid === 2 && x.sessions.length === 2);
+    expect(restarted.sessions.map((r) => r.id).sort()).toEqual([40, 50]);
+    expect(requests.some((u) => u.searchParams.get("wait") === "1")).toBe(true);
+    expect(requests.filter((u) => u.searchParams.get("after") === "0").length).toBeGreaterThanOrEqual(2);
+  } finally {
+    process.kill();
+    await process.exited;
+    await reader.cancel();
+    server.stop(true);
+  }
+}, 15000);
+
+test("客户端拒绝将本机会话接口重定向到另一个服务", async () => {
+  let followed = false;
+  const destination = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch() { followed = true; return Response.json({ object: "trace" }); },
+  });
+  const redirect = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch() { return Response.redirect(`http://127.0.0.1:${destination.port}/trace`, 302); },
+  });
+  try {
+    const process = Bun.spawn([executable, "--check", "--gateway", `http://127.0.0.1:${redirect.port}`],
+      { stdout: "pipe", stderr: "pipe" });
+    const output = JSON.parse(await new Response(process.stdout).text());
+    expect(await process.exited).toBe(1);
+    expect(output.connected).toBe(false);
+    expect(followed).toBe(false);
+  } finally {
+    redirect.stop(true);
+    destination.stop(true);
+  }
+});

@@ -1,0 +1,27 @@
+{
+  "name": "magpie-touchbar",
+  "version": "0.1.0",
+  "description": "在 macOS Touch Bar 上实时显示 Magpie 路由会话的回答状态",
+  "type": "module",
+  "main": "./plugin.mjs",
+  "os": ["darwin"],
+  "scripts": {
+    "build": "./scripts/build.sh",
+    "test": "./scripts/build.sh && swift test && bun test",
+    "start": "./bin/MagpieTouchBar.app/Contents/MacOS/MagpieTouchBar --preview",
+    "demo": "./bin/MagpieTouchBar.app/Contents/MacOS/MagpieTouchBar --demo",
+    "install:magpie": "./scripts/install.sh"
+  },
+  "files": ["plugin.mjs", "bin/MagpieTouchBar.app", "README.md"],
+  "magpie": {
+    "options": {
+      "gatewayURL": "auto",
+      "agents": [],
+      "showAuxiliary": false,
+      "quietAfterSeconds": 15,
+      "autoShow": true,
+      "preview": false
+    }
+  },
+  "license": "MIT"
+}
