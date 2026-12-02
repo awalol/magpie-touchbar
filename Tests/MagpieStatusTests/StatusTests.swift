@@ -5,6 +5,7 @@ import XCTest
 final class StatusTests: XCTestCase {
     private let epoch: Int64 = 1_796_198_400_000
     private var now: Date { Date(timeIntervalSince1970: Double(epoch) / 1000) }
+    private let routeStart = ISO8601DateFormatter().date(from: "2026-12-02T02:00:00Z")!
 
     private func route(_ extra: [String: Any] = [:]) throws -> Route {
         var fields: [String: Any] = [
@@ -26,6 +27,7 @@ final class StatusTests: XCTestCase {
             row["session"] = r.session
             row["kind"] = r.kind
             row["bytes"] = r.bytes
+            row["ms"] = r.ms
             return row
         }
         let object: [String: Any] = [
@@ -107,9 +109,29 @@ final class StatusTests: XCTestCase {
             route(["id": 4, "session": "c", "done": true])
         ]
         try store.apply(trace(routes: rows, ids: [1, 2, 3, 4]))
-        XCTAssertEqual(store.sessions(options: Options()).map(\.id), [3, 1, 4])
+        XCTAssertEqual(store.sessions(options: Options(), now: routeStart).map(\.id), [3, 1, 4])
         XCTAssertNotEqual(try route(["client": "computer-a"]).sessionKey,
                           try route(["client": "computer-b"]).sessionKey)
+    }
+
+    func testCompletedSessionsExpireFromRequestEndUnlessPinned() throws {
+        var store = TraceStore()
+        let rows = try [
+            route(["id": 1, "session": "active"]),
+            route(["id": 2, "session": "finished", "done": true, "ms": 90_000,
+                   "time": "2026-12-02T10:00:00.123456789+08:00"]),
+            route(["id": 3, "session": "without-duration", "done": true])
+        ]
+        try store.apply(trace(routes: rows, ids: [1, 2, 3]))
+        XCTAssertEqual(store.sessions(options: Options(), now: routeStart).map(\.id), [1, 3, 2])
+        XCTAssertEqual(store.sessions(options: Options(), now: routeStart.addingTimeInterval(102)).map(\.id), [1, 2])
+        let after = routeStart.addingTimeInterval(102.2)
+        XCTAssertEqual(store.sessions(options: Options(), now: after).map(\.id), [1])
+        XCTAssertEqual(store.sessions(options: Options(), now: after, pinnedSession: rows[1].sessionKey).map(\.id),
+                       [1, 2])
+        try store.apply(trace(seq: 2, routes: [], ids: [1, 3]))
+        XCTAssertEqual(store.sessions(options: Options(), now: after, pinnedSession: rows[1].sessionKey).map(\.id),
+                       [1])
     }
 
     func testAgentAndAuxiliaryFilters() throws {
@@ -118,11 +140,11 @@ final class StatusTests: XCTestCase {
                         route(["id": 3, "agent": "claude", "session": "b"])]
         try store.apply(trace(routes: rows, ids: [1, 2, 3]))
         var options = Options()
-        XCTAssertEqual(store.sessions(options: options).count, 2)
+        XCTAssertEqual(store.sessions(options: options, now: routeStart).count, 2)
         options.agents = ["codex"]
-        XCTAssertEqual(store.sessions(options: options).map(\.id), [1])
+        XCTAssertEqual(store.sessions(options: options, now: routeStart).map(\.id), [1])
         options.showAuxiliary = true
-        XCTAssertEqual(store.sessions(options: options).count, 2)
+        XCTAssertEqual(store.sessions(options: options, now: routeStart).count, 2)
     }
 
     func testInvalidObjectRejected() throws {

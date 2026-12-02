@@ -15,13 +15,16 @@ test("真实 HTTP 客户端合并增量、完成会话、清理淘汰请求并�
   });
   let state = { seq: 50, pid: 1, routes: [row(1, 50)], ids: [1] };
   const requests = [];
+  let resumePolling;
+  const pollResumed = new Promise((resolve) => { resumePolling = resolve; });
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
-    fetch(request) {
+    async fetch(request) {
       const url = new URL(request.url);
       expect(url.pathname).toBe("/v1/magpie/trace");
       requests.push(url);
       const after = Number(url.searchParams.get("after") ?? 0);
+      if (after === 52 && state.seq === 52) await pollResumed;
       return Response.json({
         object: "trace", ...state, now: new Date().toISOString(),
         routes: state.routes.filter((r) => !after || r.seq > after),
@@ -71,18 +74,28 @@ test("真实 HTTP 客户端合并增量、完成会话、清理淘汰请求并�
     expect(answering.active).toBe(2);
     expect(answering.sessions.find((r) => r.id === 1).status)
       .toContain("回答中… · 364.7 KiB · ≈ 2.7k token");
-    state = { seq: 52, pid: 1, routes: [row(1, 52, { done: true, status: 200, out: 2800 })], ids: [1] };
+    state = {
+      seq: 52, pid: 1,
+      routes: [row(1, 52, {
+        done: true, status: 200, out: 2800, ms: 60_000,
+        time: new Date(Date.now() - 70_000).toISOString(),
+      })],
+      ids: [1],
+    };
     const completed = await readUntil((x) => x.connected && x.seq === 52);
     expect(completed.active).toBe(0);
     expect(completed.sessions).toHaveLength(1);
     expect(completed.sessions[0].status).toBe("已完成 · 2.8k token");
+    await readUntil((x) => x.connected && x.seq === 52 && x.sessions.length === 0);
     // New owner: one of its retained rows predates our old cursor.
     state = { seq: 100, pid: 2, routes: [row(40, 1), row(50, 100)], ids: [40, 50] };
+    resumePolling();
     const restarted = await readUntil((x) => x.connected && x.pid === 2 && x.sessions.length === 2);
     expect(restarted.sessions.map((r) => r.id).sort()).toEqual([40, 50]);
     expect(requests.some((u) => u.searchParams.get("wait") === "1")).toBe(true);
     expect(requests.filter((u) => u.searchParams.get("after") === "0").length).toBeGreaterThanOrEqual(2);
   } finally {
+    resumePolling();
     process.kill();
     await process.exited;
     await reader.cancel();

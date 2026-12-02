@@ -33,6 +33,7 @@ struct Entry {
     private static func runStatusOutput(options: Options, once: Bool) {
         let client = GatewayClient()
         var store = TraceStore()
+        var expiration: DispatchWorkItem?
         func emit(_ value: [String: Any]) {
             if let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]),
                let line = String(data: data, encoding: .utf8) {
@@ -40,13 +41,14 @@ struct Entry {
                 fflush(stdout)
             }
         }
-        client.onTrace = { trace, changed in
-            if changed { store.reset() }
-            store.apply(trace)
+        func publish() {
+            expiration?.cancel()
+            expiration = nil
+            guard let pid = store.pid else { return }
             let now = Date().addingTimeInterval(store.clockOffset)
-            let sessions = store.sessions(options: options)
+            let sessions = store.sessions(options: options, now: now)
             emit([
-                "connected": true, "seq": store.sequence, "pid": trace.pid,
+                "connected": true, "seq": store.sequence, "pid": pid,
                 "active": sessions.filter { !$0.done }.count,
                 "sessions": sessions.map { route -> [String: Any] in
                     ["id": route.id, "agent": route.agent,
@@ -56,8 +58,20 @@ struct Entry {
                 }
             ])
             if once { exit(0) }
+            if let next = sessions.compactMap(\.displayUntil).min() {
+                let work = DispatchWorkItem { publish() }
+                expiration = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + next.timeIntervalSince(now), execute: work)
+            }
+        }
+        client.onTrace = { trace, changed in
+            if changed { store.reset() }
+            store.apply(trace)
+            publish()
         }
         client.onError = { message in
+            expiration?.cancel()
+            expiration = nil
             emit(["connected": false, "error": message])
             if once { exit(1) }
         }

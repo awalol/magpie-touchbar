@@ -404,15 +404,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func refresh() {
-        sessions = store.sessions(options: options)
-        let pinnedIndex = followsActiveSession ? nil : selectedSession.flatMap { key in
+        let now = Date().addingTimeInterval(store.clockOffset)
+        let pinnedSession = followsActiveSession ? nil : selectedSession
+        sessions = store.sessions(options: options, now: now, pinnedSession: pinnedSession)
+        let pinnedIndex = pinnedSession.flatMap { key in
             sessions.firstIndex { $0.sessionKey == key }
         }
         let index = pinnedIndex ?? 0
         let route = sessions.indices.contains(index) ? sessions[index] : nil
         selectedSession = followsActiveSession ? nil : route?.sessionKey
         followMenuItem?.state = followsActiveSession ? .on : .off
-        let now = Date().addingTimeInterval(store.clockOffset)
         for strip in [nativeStrip, previewStrip].compactMap({ $0 }) {
             strip.update(route: route, now: now, options: options, index: index,
                          count: sessions.count, connectionError: connectionError)

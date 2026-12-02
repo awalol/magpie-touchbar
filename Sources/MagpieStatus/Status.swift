@@ -1,5 +1,10 @@
 import Foundation
 
+private func traceDate(_ value: String) -> Date? {
+    (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value))
+        ?? (try? Date.ISO8601FormatStyle().parse(value))
+}
+
 public struct Options: Codable, Sendable {
     public var gatewayURL: String?
     public var agents: [String]?
@@ -47,6 +52,7 @@ public struct Route: Decodable, Sendable {
     public let model: String
     public let provider: String
     public let done: Bool
+    public let ms: Int64?
     public let session: String?
     public let conv: String?
     public let client: String?
@@ -63,6 +69,12 @@ public struct Route: Decodable, Sendable {
     public let tokens: Int?
     public let tries: [RouteTry]?
     public let order: [RouteSeat]?
+
+    public var displayUntil: Date? {
+        guard done, let started = traceDate(time) else { return nil }
+        // Match the linger time on Magpie's live routing stage.
+        return started.addingTimeInterval(Double(ms ?? 0) / 1000 + 12)
+    }
 
     public var sessionKey: String {
         // Include the caller and computer: equal session ids from different
@@ -186,10 +198,7 @@ public struct TraceStore: Sendable {
         pid = trace.pid
         serves = trace.serves
         sequence = trace.seq
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: trace.now)
-            ?? ISO8601DateFormatter().date(from: trace.now) {
+        if let date = traceDate(trace.now) {
             clockOffset = date.timeIntervalSince(receivedAt)
         }
         for route in trace.routes { routes[route.id] = route }
@@ -199,7 +208,7 @@ public struct TraceStore: Sendable {
         }
     }
 
-    public func sessions(options: Options) -> [Route] {
+    public func sessions(options: Options, now: Date, pinnedSession: String? = nil) -> [Route] {
         var grouped: [String: Route] = [:]
         for route in routes.values where options.accepts(route) {
             let key = route.sessionKey
@@ -210,7 +219,11 @@ public struct TraceStore: Sendable {
                 } else if newer(route, than: previous) { grouped[key] = route }
             } else { grouped[key] = route }
         }
-        return grouped.values.sorted {
+        return grouped.compactMap { key, route -> Route? in
+            if !route.done || key == pinnedSession { return route }
+            guard let end = route.displayUntil, end > now else { return nil }
+            return route
+        }.sorted {
             if $0.done != $1.done { return !$0.done }
             return newer($0, than: $1)
         }
