@@ -207,9 +207,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var options: Options
     private var store = TraceStore()
     private var sessions: [Route] = []
+    private var followsActiveSession = true
     private var selectedSession: String?
     private var connectionError: String? = "正在连接 Magpie…"
     private var menuItem: NSStatusItem?
+    private var followMenuItem: NSMenuItem?
     private var window: NSWindow?
     private var previewStrip: StatusStrip?
     private var nativeStrip: StatusStrip?
@@ -311,12 +313,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ("显示 Touch Bar", #selector(showTouchBar)),
             ("收起 Touch Bar", #selector(hideTouchBar)),
             ("显示状态预览", #selector(showPreview)),
-            ("跟随正在回答的会话", #selector(followActiveSession)),
+            ("跟随正在回答的会话", #selector(toggleFollowActiveSession)),
             ("打开 Magpie", #selector(openMagpie)),
             ("退出", #selector(quit))
         ] {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
             entry.target = self
+            if action == #selector(toggleFollowActiveSession) {
+                entry.state = followsActiveSession ? .on : .off
+                followMenuItem = entry
+            }
             menu.addItem(entry)
         }
         item.menu = menu
@@ -399,11 +405,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func refresh() {
         sessions = store.sessions(options: options)
-        let index = selectedSession.flatMap { key in sessions.firstIndex { $0.sessionKey == key } } ?? 0
-        if let selectedSession, !sessions.contains(where: { $0.sessionKey == selectedSession }) {
-            self.selectedSession = nil
+        let pinnedIndex = followsActiveSession ? nil : selectedSession.flatMap { key in
+            sessions.firstIndex { $0.sessionKey == key }
         }
+        let index = pinnedIndex ?? 0
         let route = sessions.indices.contains(index) ? sessions[index] : nil
+        selectedSession = followsActiveSession ? nil : route?.sessionKey
+        followMenuItem?.state = followsActiveSession ? .on : .off
         let now = Date().addingTimeInterval(store.clockOffset)
         for strip in [nativeStrip, previewStrip].compactMap({ $0 }) {
             strip.update(route: route, now: now, options: options, index: index,
@@ -423,11 +431,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard !sessions.isEmpty else { return }
         let current = selectedSession.flatMap { key in sessions.firstIndex { $0.sessionKey == key } } ?? 0
         let index = (current + delta + sessions.count) % sessions.count
+        followsActiveSession = false
         selectedSession = sessions[index].sessionKey
         refresh()
     }
 
-    @objc func followActiveSession() { selectedSession = nil; refresh() }
+    @objc private func toggleFollowActiveSession() {
+        followsActiveSession.toggle()
+        refresh()
+    }
+
+    @objc func followActiveSession() {
+        followsActiveSession = true
+        refresh()
+    }
 
     @objc func openMagpie() {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.yetone.magpie") else { return }
