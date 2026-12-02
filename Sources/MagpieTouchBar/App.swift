@@ -204,7 +204,7 @@ final class StatusStrip: NSView {
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let client = GatewayClient()
-    private var options: Options
+    private let options: Options
     private var store = TraceStore()
     private var sessions: [Route] = []
     private var followsActiveSession = true
@@ -222,11 +222,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var trayInstalled = false
     private var autoShown = false
     private var lockFD: Int32 = -1
-    private let managed: Bool
     private let demo: Bool
     private let snapshot: String?
     private let previewContentWidth: CGFloat
-    private var lastHeartbeat = Date()
     private lazy var instanceControl = InstanceControl { [weak self] request in
         guard let self else { return ["ok": false] }
         self.showPreview()
@@ -234,9 +232,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return ["ok": true, "pid": getpid(), "previewVisible": self.window?.isVisible == true]
     }
 
-    init(options: Options, managed: Bool, demo: Bool, snapshot: String?, previewContentWidth: CGFloat = 685) {
+    init(options: Options, demo: Bool, snapshot: String?, previewContentWidth: CGFloat = 685) {
         self.options = options
-        self.managed = managed
         self.demo = demo
         self.snapshot = snapshot
         self.previewContentWidth = previewContentWidth
@@ -251,8 +248,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             lockFD = Darwin.open(lockURL.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
             guard lockFD >= 0 else { Darwin.exit(1) }
             if flock(lockFD, LOCK_EX | LOCK_NB) != 0 {
-                if !managed, options.preview == true,
-                   InstanceControl.openExistingPreview(snapshot: snapshot) {
+                if options.preview == true, InstanceControl.openExistingPreview(snapshot: snapshot) {
                     print("已打开正在运行的 Magpie Touch Bar 预览。")
                     Darwin.exit(0)
                 }
@@ -262,7 +258,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         setupMenu()
         setupTouchBar()
-        if managed { watchHost() }
         if demo {
             loadDemo()
         } else {
@@ -285,14 +280,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             client.start(options: options)
         }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                if self.managed && Date().timeIntervalSince(self.lastHeartbeat) > 10 {
-                    NSApp.terminate(nil)
-                    return
-                }
-                self.refresh()
-            }
+            Task { @MainActor in self?.refresh() }
         }
         if demo || options.preview == true || !MPTBHasHardware() { showPreview() }
         if let snapshot {
@@ -453,31 +441,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func quit() { NSApp.terminate(nil) }
-
-    private func watchHost() {
-        // The parent owns this pipe. EOF handles host off/reload/crash without
-        // finding or signaling unrelated processes; a watchdog handles stalls.
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            while let line = readLine() {
-                guard let data = line.data(using: .utf8),
-                      let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-                let config = message["options"].flatMap {
-                    try? JSONSerialization.data(withJSONObject: $0)
-                }.flatMap { try? JSONDecoder().decode(Options.self, from: $0) }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    self.lastHeartbeat = Date()
-                    if let config {
-                        self.options = config
-                        self.client.start(options: config)
-                        if config.preview == true { self.showPreview() }
-                        self.refresh()
-                    }
-                }
-            }
-            DispatchQueue.main.async { NSApp.terminate(nil) }
-        }
-    }
 
     private func loadDemo() {
         let now = Date()

@@ -7,7 +7,7 @@ final class LayoutTests: XCTestCase {
     @MainActor
     func testNativeItemsReserveSpaceForNavigationAndLetStatusExpand() async throws {
         _ = NSApplication.shared
-        let controller = AppController(options: Options(), managed: false, demo: true, snapshot: nil)
+        let controller = AppController(options: Options(), demo: true, snapshot: nil)
         let strip = StatusStrip(controller: controller, touchBar: true)
         let bar = NSTouchBar()
         strip.installItems(on: bar)
@@ -32,7 +32,7 @@ final class LayoutTests: XCTestCase {
     @MainActor
     func testLongLabelsCannotPushNavigationOutsideViewport() async {
         _ = NSApplication.shared
-        let controller = AppController(options: Options(), managed: false, demo: true, snapshot: nil)
+        let controller = AppController(options: Options(), demo: true, snapshot: nil)
         for width: CGFloat in [480, 600, 685, 860] {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 30),
                                   styleMask: [], backing: .buffered, defer: false)

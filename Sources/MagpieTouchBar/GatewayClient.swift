@@ -19,11 +19,9 @@ enum GatewayAddress {
     static func resolve(options: Options) throws -> URL {
         let env = ProcessInfo.processInfo.environment
         let configured = options.gatewayURL.flatMap { $0 == "auto" || $0.isEmpty ? nil : $0 }
-        let root = env["XDG_CONFIG_HOME"]
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config").path
         var address = env["MAGPIE_ADDR"] ?? "127.0.0.1:3425"
         if configured == nil, env["MAGPIE_ADDR"] == nil,
-           let data = try? Data(contentsOf: URL(fileURLWithPath: root).appendingPathComponent("magpie/gateway.json")),
+           let data = try? Data(contentsOf: Configuration.directory.appendingPathComponent("magpie/gateway.json")),
            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let addr = object["addr"] as? String {
             address = addr

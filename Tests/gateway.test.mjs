@@ -1,10 +1,22 @@
-import { test, expect } from "bun:test";
+import { afterEach, beforeEach, test, expect } from "bun:test";
 import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const executable = fileURLToPath(
   new URL("../bin/MagpieTouchBar.app/Contents/MacOS/MagpieTouchBar", import.meta.url),
 );
+let configRoot;
+
+beforeEach(async () => {
+  configRoot = await mkdtemp(join(tmpdir(), "magpie-touchbar-test-"));
+});
+
+afterEach(async () => {
+  await rm(configRoot, { recursive: true, force: true });
+});
 
 test("真实 HTTP 客户端合并增量、完成会话、清理淘汰请求并同步重启的网关", async () => {
   expect(existsSync(executable)).toBe(true);
@@ -32,7 +44,7 @@ test("真实 HTTP 客户端合并增量、完成会话、清理淘汰请求并�
     },
   });
   const process = Bun.spawn([executable, "--watch", "--gateway", `http://127.0.0.1:${server.port}`], {
-    stdout: "pipe", stderr: "pipe",
+    stdout: "pipe", stderr: "pipe", env: { ...Bun.env, XDG_CONFIG_HOME: configRoot },
   });
   const reader = process.stdout.getReader();
   const decoder = new TextDecoder();
@@ -115,7 +127,7 @@ test("客户端拒绝将本机会话接口重定向到另一个服务", async ()
   });
   try {
     const process = Bun.spawn([executable, "--check", "--gateway", `http://127.0.0.1:${redirect.port}`],
-      { stdout: "pipe", stderr: "pipe" });
+      { stdout: "pipe", stderr: "pipe", env: { ...Bun.env, XDG_CONFIG_HOME: configRoot } });
     const output = JSON.parse(await new Response(process.stdout).text());
     expect(await process.exited).toBe(1);
     expect(output.connected).toBe(false);
@@ -123,5 +135,41 @@ test("客户端拒绝将本机会话接口重定向到另一个服务", async ()
   } finally {
     redirect.stop(true);
     destination.stop(true);
+  }
+});
+
+test("独立应用从配置文件读取网关和会话筛选条件，命令行网关优先", async () => {
+  const now = new Date().toISOString();
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch() {
+      return Response.json({
+        object: "trace", seq: 2, pid: 1, now, ids: [1, 2],
+        routes: ["codex", "claude"].map((agent, index) => ({
+          id: index + 1, seq: index + 1, time: now, agent, provider: "test", model: "test", done: false,
+        })),
+      });
+    },
+  });
+  try {
+    const configDirectory = join(configRoot, "magpie-touchbar");
+    await mkdir(configDirectory);
+    await writeFile(join(configDirectory, "config.json"), JSON.stringify({
+      gatewayURL: `http://127.0.0.1:${server.port}`, agents: ["codex"],
+    }));
+    const env = { ...Bun.env, XDG_CONFIG_HOME: configRoot };
+    const configured = Bun.spawn([executable, "--check"], { stdout: "pipe", env });
+    const output = JSON.parse(await new Response(configured.stdout).text());
+    expect(await configured.exited).toBe(0);
+    expect(output.sessions.map((route) => route.agent)).toEqual(["codex"]);
+
+    const overridden = Bun.spawn([executable, "--check", "--gateway", "https://127.0.0.1"], {
+      stdout: "pipe", env,
+    });
+    const error = JSON.parse(await new Response(overridden.stdout).text());
+    expect(await overridden.exited).toBe(1);
+    expect(error).toEqual({ connected: false, error: "网关地址须为本机 HTTP 地址" });
+  } finally {
+    server.stop(true);
   }
 });

@@ -1,13 +1,38 @@
 import AppKit
 import MagpieStatus
 
+enum Configuration {
+    static var directory: URL {
+        if let root = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"], !root.isEmpty {
+            return URL(fileURLWithPath: root, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config")
+    }
+
+    static var optionsURL: URL { directory.appendingPathComponent("magpie-touchbar/config.json") }
+
+    static func loadOptions() throws -> Options {
+        do {
+            return try JSONDecoder().decode(Options.self, from: Data(contentsOf: optionsURL))
+        } catch CocoaError.fileReadNoSuchFile {
+            return Options()
+        }
+    }
+}
+
 @main
 struct Entry {
     @MainActor
     static func main() {
         let args = CommandLine.arguments
-        var options = Options()
-        options.preview = args.contains("--preview")
+        var options: Options
+        do {
+            options = try Configuration.loadOptions()
+        } catch {
+            fputs("无法读取配置 \(Configuration.optionsURL.path)：\(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+        if args.contains("--preview") { options.preview = true }
         if let position = args.firstIndex(of: "--gateway"), args.indices.contains(position + 1) {
             options.gatewayURL = args[position + 1]
         }
@@ -22,8 +47,7 @@ struct Entry {
             return
         }
         let app = NSApplication.shared
-        let controller = AppController(options: options, managed: args.contains("--managed"),
-                                       demo: args.contains("--demo"), snapshot: snapshot,
+        let controller = AppController(options: options, demo: args.contains("--demo"), snapshot: snapshot,
                                        previewContentWidth: previewWidth)
         app.delegate = controller
         withExtendedLifetime(controller) { app.run() }
