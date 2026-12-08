@@ -1,52 +1,50 @@
 # Magpie Touch Bar
 
-在 macOS Touch Bar 上监测 Magpie 路由会话，重点显示路由页面的回答状态：
+在 Mac 的 Touch Bar 上查看 Magpie 路由会话的回答进度。你可以直接看到当前使用的模型和提供商、已接收的回复大小、输出 token 数，以及距离上次收到内容的时间。
 
-```text
-botcf / gpt-6.2-sol    ● 回答中… · 364.7 KiB · ≈ 2.7k token · 1 秒前           1/3 ‹ ›
-```
+![Touch Bar 实机截图，显示 Magpie 的模型和已完成请求](docs/touchbar.png)
 
-Magpie Touch Bar 是独立的 Swift/AppKit 菜单栏应用，直接读取本机 Magpie 的 `GET /v1/magpie/trace`。Magpie 网关暂时不可用时，应用会留在菜单栏并自动重连。已在本机 Magpie **0.1.5298** 验证接口。
+Magpie Touch Bar 是一个独立的 macOS 菜单栏应用。它通过本机 Magpie 网关的 `GET /v1/magpie/trace` 读取状态，网关暂时断开时会自动重连。项目已用 Magpie `0.1.5298` 验证过该接口。
 
-## 使用
+## 安装与启动
 
-需要 macOS 12 及以上和本机 Magpie 网关。构建需要 Xcode 命令行工具。在仓库根目录运行：
+需要 macOS 12 或更高版本、本机 Magpie 网关，以及构建所需的 Xcode 命令行工具。运行下列命令前，先启动 Magpie。
+
+在仓库根目录运行：
 
 ```bash
 ./scripts/build.sh
 open bin/MagpieTouchBar.app
 ```
 
-构建产物 `bin/MagpieTouchBar.app` 支持 Intel 和 Apple Silicon，可复制到「应用程序」文件夹后从访达启动。若之前安装过插件版本，请先保存需要保留的 Options JSON，再在 Magpie 的插件管理中移除 `magpie-touchbar`。
+构建生成的 `bin/MagpieTouchBar.app` 同时支持 Intel 和 Apple Silicon。可以将它复制到「应用程序」文件夹，之后从访达启动。
 
-启动后，在 Touch Bar 的 Control Strip 中点击 Magpie 图标打开状态栏。默认在第一次检测到活跃会话时自动展示一次。菜单栏也使用 Magpie 图标，可以打开或收起 Touch Bar、查看桌面预览、打开 Magpie，或退出应用。Touch Bar 使用 28pt 的 Magpie 透明底图标和系统关闭按钮。图标与模型信息、状态文字、会话切换各占一个原生项目。状态项填满两侧之间的可用宽度，用 15pt 居中显示，文字过长时从中间省略。右侧切换区按 `1/3 ‹ ›` 排列，使用 macOS 原生 Touch Bar 箭头按钮。
+如果用过旧版 `magpie-touchbar` 插件，先备份插件的 Options JSON，再从 Magpie 的插件管理中移除旧插件。备份的 JSON 可以用作下方的配置文件。
 
-- 菜单栏的「跟随正在回答的会话」默认勾选，自动切换到最近开始的活跃会话。没有活跃会话时，显示请求结束未满 12 秒的会话。取消勾选会固定当前会话，直到手动切换、恢复自动跟随或网关淘汰该会话。
-- `‹`、`›` 可切换正在请求的会话和请求结束未满 12 秒的会话。手动切换会关闭自动跟随，点击 `1/3` 这类计数或重新勾选菜单项即可恢复。
-- 同一个会话只显示一个请求；仍在回答的请求优先于同会话已经完成的请求。
-- 默认排除标题、分类、探测等辅助请求。
-- 没有 Touch Bar 硬件时会自动打开桌面预览。
+## 使用
 
-## 状态含义
+- 点击 Touch Bar 右侧 Control Strip 里的 Magpie 图标即可展开状态栏。默认在首次检测到活跃会话时自动展开一次。
+- 点击菜单栏的 Magpie 图标，可显示或收起 Touch Bar、打开桌面预览、启动 Magpie，或退出应用。没有 Touch Bar 的 Mac 会自动打开桌面预览。
+- 「跟随正在回答的会话」默认开启，优先显示最新的活跃会话。`‹` 和 `›` 用于切换会话，右侧的 `1/3` 表示当前是第 1 个，共 3 个。点击计数即可恢复自动跟随。
+- 自动跟随开启时，手动切换会临时选中该会话，直到请求结束。选中已结束的会话会立即恢复跟随。关闭自动跟随后，当前会话会保持选中，直到你手动切换、恢复跟随，或网关移除该会话。
+- 每个会话显示一个请求，进行中的请求优先。切换列表通常包含进行中的会话和请求结束未满 12 秒的会话。标题生成、分类和探测等辅助请求默认隐藏。
 
-| 显示 | 数据与含义 |
+## 状态怎么看
+
+| 显示 | 含义 |
 | --- | --- |
-| 回答中… | 已经收到回复字节 |
-| 等待回答… | 请求已发送，尚未收到回复字节 |
-| 路由中… / 排队中… / 隐私处理… | 尚在路由、等待槽位或进行脱敏 |
-| `364.7 KiB` | 回复已到达客户端的字节数，含协议 framing，与 Magpie 路由页面一致 |
-| `≈ 2.7k token` | Magpie 根据提供商和模型估算的输出 token；没有估算值时不显示 |
-| `1 秒前` | 模型最后写入内容距今多久，每秒更新 |
-| 黄色圆点 | 超过 15 秒未收到新内容，仍保留实际请求状态 |
-| 已完成 | 请求结束，改为显示实际输出 token（若有） |
-| 回答失败 / 已取消 | 依据请求的 HTTP 状态、流中断错误及取消标记 |
-| 无法连接，正在重连… | 状态源暂时不可达；重连后重新读取完整列表 |
+| 路由中…／排队中…／隐私处理… | 正在选择路由、等待处理或进行脱敏。 |
+| 等待回答…／回答中… | 请求已发出，正在等待首批回复。收到回复字节后显示「回答中…」。 |
+| `364.7 KiB` | 客户端已收到的回复字节数，包含协议开销，与 Magpie 路由页面一致。 |
+| `≈ 2.7k token` | Magpie 估算的输出 token 数。请求结束后，若网关提供实际输出 token 数，则显示实际值。 |
+| `1 秒前`／黄色圆点 | 时间表示距上次收到新内容的间隔，每秒更新。默认间隔达到 15 秒时，圆点变黄。 |
+| 已完成／回答失败／已取消 | 当前请求已结束。失败和取消根据 HTTP 状态、错误信息及取消标记判断。 |
 
-模型/提供商标签依据最后一次路由尝试选取，发生 fallback 时会显示对应提供商。数据口径是 **网关请求**：代理执行本地工具期间没有新网关请求，界面会显示上一请求已完成；这不表示整个代理任务已经结束。
+应用按网关请求显示进度。模型或提供商发生回退时，标签会随路由更新。代理在本地执行工具期间，上一条网关请求可能已显示「已完成」，整个代理任务仍可能在继续。
 
 ## 配置
 
-应用启动时读取 `~/.config/magpie-touchbar/config.json`。若进程设置了 `XDG_CONFIG_HOME`，则从该目录读取 `magpie-touchbar/config.json`。配置文件和各字段均可省略，省略时使用以下默认值：
+应用启动时读取 `~/.config/magpie-touchbar/config.json`。如果设置了 `XDG_CONFIG_HOME`，则读取 `$XDG_CONFIG_HOME/magpie-touchbar/config.json`。文件和各项均可省略，默认值如下：
 
 ```json
 {
@@ -59,41 +57,40 @@ open bin/MagpieTouchBar.app
 }
 ```
 
-`gatewayURL: "auto"` 优先使用 `MAGPIE_ADDR`，其次读取同一配置根目录下的 `magpie/gateway.json`，默认是 `~/.config/magpie/gateway.json`。找不到地址时使用 `http://127.0.0.1:3425`。仅支持本机 HTTP 地址，不跟随 HTTP 重定向。
+| 字段 | 用途 |
+| --- | --- |
+| `gatewayURL` | `"auto"` 依次使用 `MAGPIE_ADDR`、配置根目录下 `magpie/gateway.json` 的 `addr`、`http://127.0.0.1:3425`。可以直接填写本机 HTTP 地址。 |
+| `agents` | 按代理筛选，例如 `["codex"]`。空数组显示全部代理。 |
+| `showAuxiliary` | 设为 `true` 后显示标题生成、分类和探测等辅助请求。 |
+| `quietAfterSeconds` | 距上次收到新内容达到多少秒后显示黄色圆点。 |
+| `autoShow` | 设为 `false` 后，改为通过 Control Strip 或菜单栏手动打开 Touch Bar。 |
+| `preview` | 设为 `true` 后，启动时打开桌面预览。 |
 
-`agents: ["codex"]` 只显示 Codex，空数组显示全部。`preview: true` 在启动时打开预览窗口；`autoShow: false` 保留 Control Strip 图标，由你手动打开 Touch Bar。
+保存配置后，退出并重新打开应用。
 
-旧插件的 Options JSON 可复制到该文件。修改配置后，退出并重新打开应用。
+## 本地开发
 
-## 本地调试
-
-下列 `bun run` 命令需要 Bun。修改源码后，先重新构建应用。
+在仓库根目录运行以下命令。`bun run` 需要 Bun，修改源码后可先用 `./scripts/build.sh` 重新构建应用。
 
 ```bash
-bun run start                  # 真实数据 + 桌面预览；已运行时打开现有实例的预览
-bun run demo                   # 独立演示数据，不占用全局 Touch Bar
-bun run test                   # 通用构建、Swift 状态测试、真实 HTTP 客户端测试
-
-bin/MagpieTouchBar.app/Contents/MacOS/MagpieTouchBar --check
-bin/MagpieTouchBar.app/Contents/MacOS/MagpieTouchBar --watch
-bin/MagpieTouchBar.app/Contents/MacOS/MagpieTouchBar \
-  --demo --snapshot /tmp/magpie-touchbar.png
-bin/MagpieTouchBar.app/Contents/MacOS/MagpieTouchBar \
-  --demo --preview-width 600 --snapshot /tmp/magpie-touchbar-600.png
+bun run start  # 使用真实网关数据，打开桌面预览
+bun run demo   # 使用演示数据，打开独立预览
+bun run test   # 构建通用二进制，运行 Swift 和 HTTP 客户端测试
 ```
 
-`--check` 输出一次 JSON 后退出，`--watch` 在收到路由增量或已结束会话退场时输出 JSON，适合接到外部显示程序。两者不创建窗口，也不操作 Touch Bar。`--gateway http://127.0.0.1:3425` 可显式指定地址。`status` 的时间按输出时计算；原生界面另有每秒更新的时间计数。预览默认使用 685pt 的状态条宽度，`--preview-width` 可以检查更窄的布局。
+`bun run start` 在应用已运行时会打开现有实例的预览。也可以直接调用可执行文件读取状态或导出桌面预览：
 
-## 实现
+```bash
+app=bin/MagpieTouchBar.app/Contents/MacOS/MagpieTouchBar
+"$app" --check
+"$app" --watch
+"$app" --demo --preview-width 600 --snapshot /tmp/magpie-touchbar.png
+```
 
-- `Sources/MagpieStatus`：路由解码、增量合并、会话分组和状态格式。
-- `Sources/MagpieTouchBar`：本机 HTTP 客户端、原生界面和菜单栏。
-- `Sources/TouchBarBridge`：对全局 Touch Bar 和 Control Strip 的桥接。
-- `Sources/MagpieTouchBar/Resources/MagpieTray.png`：Magpie 官方 `internal/gui/tray.png`，透明底状态栏图标；与本机 Magpie 0.1.5298 内嵌资源逐字节一致。
+`--check` 输出一次 JSON 后退出，`--watch` 在状态更新或已结束会话移出列表时输出一行 JSON。这两种模式都可通过 `--gateway http://127.0.0.1:3425` 临时指定网关地址。桌面预览默认宽度为 685 pt。
 
-全局展示使用 macOS 私有 Touch Bar API，并在调用前检查 API 是否存在，系统升级后可能需要适配。普通 `NSTouchBar` 与桌面预览也已接入。文件锁确保只有一个实时状态实例占用全局 Touch Bar。
+全局 Touch Bar 和 Control Strip 通过 macOS 私有 API 接入，系统升级后可能需要适配。路由状态处理、AppKit 界面和 Touch Bar 桥接分别位于 [`Sources/MagpieStatus`](Sources/MagpieStatus)、[`Sources/MagpieTouchBar`](Sources/MagpieTouchBar) 和 [`Sources/TouchBarBridge`](Sources/TouchBarBridge)。
 
-路由状态接口参考 Magpie 源码：
+## 许可证
 
-- https://github.com/yetone/magpie/blob/main/internal/gateway/trace.go
-- https://github.com/yetone/magpie/blob/main/internal/gui/assets/plugins/routing/client.js
+[MIT](LICENSE)
