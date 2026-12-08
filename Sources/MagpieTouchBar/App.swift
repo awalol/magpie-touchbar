@@ -395,12 +395,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let now = Date().addingTimeInterval(store.clockOffset)
         let pinnedSession = followsActiveSession ? nil : selectedSession
         sessions = store.sessions(options: options, now: now, pinnedSession: pinnedSession)
-        let pinnedIndex = pinnedSession.flatMap { key in
-            sessions.firstIndex { $0.sessionKey == key }
+        let selectedIndex = selectedSession.flatMap { key in
+            sessions.firstIndex { $0.sessionKey == key && (!followsActiveSession || !$0.done) }
         }
-        let index = pinnedIndex ?? 0
+        let index = selectedIndex ?? 0
         let route = sessions.indices.contains(index) ? sessions[index] : nil
-        selectedSession = followsActiveSession ? nil : route?.sessionKey
+        selectedSession = followsActiveSession && selectedIndex == nil ? nil : route?.sessionKey
         followMenuItem?.state = followsActiveSession ? .on : .off
         for strip in [nativeStrip, previewStrip].compactMap({ $0 }) {
             strip.update(route: route, now: now, options: options, index: index,
@@ -420,18 +420,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard !sessions.isEmpty else { return }
         let current = selectedSession.flatMap { key in sessions.firstIndex { $0.sessionKey == key } } ?? 0
         let index = (current + delta + sessions.count) % sessions.count
-        followsActiveSession = false
         selectedSession = sessions[index].sessionKey
         refresh()
     }
 
     @objc private func toggleFollowActiveSession() {
         followsActiveSession.toggle()
+        if followsActiveSession { selectedSession = nil }
         refresh()
     }
 
     @objc func followActiveSession() {
         followsActiveSession = true
+        selectedSession = nil
         refresh()
     }
 
