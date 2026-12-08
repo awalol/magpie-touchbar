@@ -20,6 +20,7 @@ let package = Package(
             linkerSettings: [.linkedFramework("AppKit")]
         ),
         .testTarget(name: "MagpieStatusTests", dependencies: ["MagpieStatus"]),
+        .testTarget(name: "MagpieTouchBarGatewayTests", dependencies: ["MagpieTouchBar"]),
         .testTarget(name: "MagpieTouchBarLayoutTests", dependencies: ["MagpieTouchBar", "MagpieStatus"])
     ]
 )

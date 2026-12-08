@@ -70,22 +70,20 @@ open bin/MagpieTouchBar.app
 
 ## 本地开发
 
-在仓库根目录运行以下命令。`bun run` 需要 Bun，修改源码后可先用 `./scripts/build.sh` 重新构建应用。
+在仓库根目录运行 `swift test`，即可运行状态处理、界面布局和网关 HTTP 集成测试。
 
-```bash
-bun run start  # 使用真实网关数据，打开桌面预览
-bun run demo   # 使用演示数据，打开独立预览
-bun run test   # 构建通用二进制，运行 Swift 和 HTTP 客户端测试
-```
-
-`bun run start` 在应用已运行时会打开现有实例的预览。也可以直接调用可执行文件读取状态或导出桌面预览：
+运行 `./scripts/build.sh` 重新构建应用后，可以按下面的方式直接调用可执行文件。
 
 ```bash
 app=bin/MagpieTouchBar.app/Contents/MacOS/MagpieTouchBar
+"$app" --preview
+"$app" --demo
 "$app" --check
 "$app" --watch
 "$app" --demo --preview-width 600 --snapshot /tmp/magpie-touchbar.png
 ```
+
+`--preview` 使用真实网关数据，应用已运行时会打开现有实例的预览。`--demo` 用演示数据打开独立预览。
 
 `--check` 输出一次 JSON 后退出，`--watch` 在状态更新或已结束会话移出列表时输出一行 JSON。这两种模式都可通过 `--gateway http://127.0.0.1:3425` 临时指定网关地址。桌面预览默认宽度为 685 pt。
 
